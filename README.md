@@ -4,16 +4,15 @@
 
 ## 这个仓库做了什么
 
-构建时从上游仓库拉取指定 tag 的源码，由 `patches/apply.py` 打上四类改动，然后编译：
+构建时从上游仓库拉取指定 tag 的源码，由 `patches/apply.py` 打上三类改动，然后编译：
 
 | 改动 | 位置 |
 | :--- | :--- |
 | `applicationId`（包名）改成 `org.telegram.messenger` | `android/app/build.gradle.kts` |
-| 检查更新指向本仓库的 Release | `lib/update/release_feed.dart` |
+| 检查更新指向本仓库的 Release | `lib/update/release_feed.dart`（`v1.17+` 同时通过 `MITHKA_UPDATE_REPOSITORY` 注入） |
 | 版本号改成 `<上游版本>.<构建序号>`，并按四段比较 | 同上 |
-| 应用内更新：下载 APK → 校验 SHA-256 → 拉起系统安装器 | `lib/update/update_checker.dart` + `overlay/lib/update/android_apk_installer.dart` |
 
-`overlay/` 里是新增文件，其余都是对上游源码的精确替换。上游一旦改动这些位置，构建会在打补丁阶段直接失败并报出是哪一处，不会产出半成品。
+应用内下载、SHA-256 校验、缓存清理与拉起系统安装器已由上游原生提供，不再覆盖 `android_apk_installer.dart` 或修改 `update_checker.dart`。其余改动都是对上游源码的精确替换；上游一旦改动这些位置，构建会在打补丁阶段直接失败并报出是哪一处，不会产出半成品。
 
 ## 触发方式
 

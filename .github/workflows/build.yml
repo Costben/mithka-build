@@ -266,7 +266,8 @@ jobs:
             --build-name="${{ needs.resolve.outputs.build_name }}" \
             --build-number="${{ needs.resolve.outputs.version_code }}" \
             --dart-define="GIT_COMMIT=${{ needs.resolve.outputs.upstream_ref }}" \
-            --dart-define="CI_BUILD_STAMP=${{ needs.resolve.outputs.build_name }}"
+            --dart-define="CI_BUILD_STAMP=${{ needs.resolve.outputs.build_name }}" \
+            --dart-define="MITHKA_UPDATE_REPOSITORY=${{ github.repository }}"
 
       - name: Verify APK identity
         run: |

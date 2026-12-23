@@ -17,11 +17,9 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
-import shutil
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-OVERLAY = HERE.parent / "overlay"
 
 
 class PatchError(RuntimeError):
@@ -82,12 +80,32 @@ def patch_manifest_label(src: pathlib.Path, app_name: str) -> None:
 def patch_release_feed(src: pathlib.Path, owner: str, repo: str) -> None:
     path = src / "lib/update/release_feed.dart"
     text = read(path)
-    text = replace_once(
-        text,
-        "const _owner = 'iebb';\nconst _repo = 'mithka';",
-        f"const _owner = '{owner}';\nconst _repo = '{repo}';",
-        "release feed owner/repo",
+    legacy_repo = "const _owner = 'iebb';\nconst _repo = 'mithka';"
+    env_repo = (
+        "const updateRepository = String.fromEnvironment(\n"
+        "  'MITHKA_UPDATE_REPOSITORY',\n"
+        "  defaultValue: 'iebb/mithka',\n"
+        ");"
     )
+    if legacy_repo in text:
+        text = replace_once(
+            text,
+            legacy_repo,
+            f"const _owner = '{owner}';\nconst _repo = '{repo}';",
+            "release feed owner/repo",
+        )
+    elif env_repo in text:
+        text = replace_once(
+            text,
+            env_repo,
+            "const updateRepository = String.fromEnvironment(\n"
+            "  'MITHKA_UPDATE_REPOSITORY',\n"
+            f"  defaultValue: '{owner}/{repo}',\n"
+            ");",
+            "release feed default repository",
+        )
+    else:
+        raise PatchError("anchor not found: release feed owner/repo")
     # This builder publishes `<upstream version>.<build sequence>`, so a rebuilt
     # or re-patched package is still newer than the install it replaces; the
     # comparison therefore has to look at the fourth component too.
@@ -144,79 +162,6 @@ def patch_about_links(src: pathlib.Path, owner: str, repo: str) -> None:
         write(path, updated)
 
 
-def patch_update_checker(src: pathlib.Path) -> None:
-    path = src / "lib/update/update_checker.dart"
-    text = read(path)
-    text = replace_once(
-        text,
-        "import 'desktop_updater.dart';",
-        "import 'android_apk_installer.dart';\nimport 'desktop_updater.dart';",
-        "android installer import",
-    )
-    # Android no longer hands the URL to a browser: the package is downloaded,
-    # verified and opened in the system installer without leaving the app.
-    text = replace_regex(
-        text,
-        r"  static Future<UpdateCheckOutcome> _offerAndroidApk\(.*?\n  \}\n\n"
-        r"  /// Offers the desktop package for this architecture",
-        """  static Future<UpdateCheckOutcome> _offerAndroidApk(
-    BuildContext context,
-    ReleaseInfo release,
-    String current,
-  ) async {
-    final abis = await _deviceAbis();
-    if (abis.isEmpty) return UpdateCheckOutcome.unavailable;
-    final asset = _apkFor(release, abis);
-    // A newer release with no APK for this architecture is not something the
-    // user can act on, so it is not reported as available.
-    if (asset == null) return UpdateCheckOutcome.unavailable;
-    if (!context.mounted) return UpdateCheckOutcome.updateAvailable;
-
-    final ok = await showUpdatePromptDialog(
-      context,
-      title: AppStrings.t(AppStringKeys.updateNewVersionFound),
-      current: current,
-      latest: release.version,
-      confirmText: AppStrings.t(AppStringKeys.updateAction),
-    );
-    if (!ok || !context.mounted) return UpdateCheckOutcome.updateAvailable;
-    await runAndroidApkUpdate(context, asset: asset, version: release.version);
-    return UpdateCheckOutcome.updateAvailable;
-  }
-
-  /// Offers the desktop package for this architecture""",
-        "android update offer",
-    )
-    text = replace_regex(
-        text,
-        r"  /// The release's APK for the device's preferred ABI, first match wins\.\n"
-        r"  static String\? _apkFor\(.*?\n  \}\n\}",
-        """  /// The release's APK for the device's preferred ABI, first match wins.
-  static ReleaseAsset? _apkFor(ReleaseInfo release, List<String> abis) {
-    for (final abi in abis) {
-      for (final asset in release.assets) {
-        if (asset.name.endsWith('.apk') && asset.name.contains(abi)) {
-          return asset;
-        }
-      }
-    }
-    return null;
-  }
-}""",
-        "android apk picker",
-    )
-    write(path, text)
-
-
-def install_overlay(src: pathlib.Path) -> None:
-    for source in OVERLAY.rglob("*"):
-        if not source.is_file():
-            continue
-        target = src / source.relative_to(OVERLAY)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-
-
 def write_version_code(src: pathlib.Path, version_code: int) -> None:
     if not 1 <= version_code <= 2_100_000_000:
         raise PatchError(f"versionCode out of range: {version_code}")
@@ -235,12 +180,10 @@ def main() -> int:
 
     src: pathlib.Path = args.src.resolve()
     try:
-        install_overlay(src)
         patch_application_id(src, args.application_id)
         patch_manifest_label(src, args.app_name)
         patch_release_feed(src, args.update_owner, args.update_repo)
         patch_about_links(src, args.update_owner, args.update_repo)
-        patch_update_checker(src)
         write_version_code(src, args.version_code)
     except PatchError as error:
         print(f"patch failed: {error}", file=sys.stderr)
